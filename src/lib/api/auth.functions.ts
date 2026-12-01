@@ -1,18 +1,16 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { generateOtpCode, hashSecret, compareSecret } from "@/lib/crypto.server";
-import { sendEmail, otpEmailHtml } from "@/lib/email.server";
-import { logAudit, rateLimit } from "@/lib/audit.server";
+import { requireGatewayAuth } from "@/lib/gateway-auth.functions";
 
 // Email OTP disabled (no sender domain configured). Password auth alone is used.
 // To re-enable: set up an email domain, then restore OTP logic here.
 export const startAdminOtp = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .handler(async ({ context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { logAudit, durableRateLimit } = await import("@/lib/audit.server");
     const userId = context.userId;
-    if (!rateLimit(`otp-start:${userId}`, 10, 60_000)) {
+    if (!await durableRateLimit(`otp-start:${userId}`, 10, 60)) {
       throw new Error("Too many requests. Please wait a minute.");
     }
     const { data: prof } = await supabaseAdmin
@@ -34,11 +32,14 @@ export const startAdminOtp = createServerFn({ method: "POST" })
   });
 
 export const verifyAdminOtp = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { code: string }) => z.object({ code: z.string().regex(/^\d{6}$/) }).parse(d))
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { compareSecret } = await import("@/lib/crypto.server");
+    const { logAudit, durableRateLimit } = await import("@/lib/audit.server");
     const userId = context.userId;
-    if (!rateLimit(`otp-verify:${userId}`, 10, 60_000)) {
+    if (!await durableRateLimit(`otp-verify:${userId}`, 10, 60)) {
       throw new Error("Too many attempts.");
     }
     const { data: rows } = await supabaseAdmin
@@ -62,11 +63,12 @@ export const verifyAdminOtp = createServerFn({ method: "POST" })
   });
 
 export const getMe = createServerFn({ method: "GET" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .handler(async ({ context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const userId = context.userId;
     const [{ data: profile }, { data: roles }] = await Promise.all([
-      supabaseAdmin.from("profiles").select("*").eq("id", userId).maybeSingle(),
+      supabaseAdmin.from("profiles").select("email,display_name,storage_quota_bytes,storage_used_bytes").eq("id", userId).maybeSingle(),
       supabaseAdmin.from("user_roles").select("role").eq("user_id", userId),
     ]);
     return {

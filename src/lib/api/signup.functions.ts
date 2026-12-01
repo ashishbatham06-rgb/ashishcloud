@@ -1,7 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { verifyMsg91AccessToken, normalisePhone } from "@/lib/msg91.server";
 
 const FREE_QUOTA_BYTES = 1024 * 1024 * 1024; // 1 GB
 
@@ -23,6 +21,8 @@ export const freeSignup = createServerFn({ method: "POST" })
     }).parse(d),
   )
   .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { verifyMsg91AccessToken, normalisePhone } = await import("@/lib/msg91.server");
     const email = data.email.trim().toLowerCase();
     const phone = normalisePhone(data.phone);
 

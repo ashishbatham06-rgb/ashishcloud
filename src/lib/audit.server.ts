@@ -37,3 +37,23 @@ export function rateLimit(key: string, max: number, windowMs: number): boolean {
   b.count += 1;
   return true;
 }
+
+export async function durableRateLimit(key: string, max: number, windowSeconds: number): Promise<boolean> {
+  if (!key || key.length > 256 || !Number.isInteger(max) || !Number.isInteger(windowSeconds)) return false;
+  try {
+    const { sha256 } = await import("@/lib/crypto.server");
+    const { data, error } = await supabaseAdmin.rpc("consume_gateway_rate_limit", {
+      p_bucket_hash: sha256(`ashish-gateway-rate-v1:${key}`),
+      p_max_hits: max,
+      p_window_seconds: windowSeconds,
+    });
+    if (error) {
+      console.error("persistent rate limit failed", error.message);
+      return false;
+    }
+    return data === true;
+  } catch (error) {
+    console.error("persistent rate limit failed", error);
+    return false;
+  }
+}

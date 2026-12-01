@@ -1,54 +1,120 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { createClient } from "@supabase/supabase-js";
+import * as Crypto from "expo-crypto";
+import * as SecureStore from "expo-secure-store";
 
 export const API_BASE = "https://ashishcloud.lovable.app";
-const URL = "https://oibwmtrqqnlgtykprnjc.supabase.co";
-const KEY = "sb_publishable_Yqzvm4Ju5uuQuqpuuo9Huw_qSMaFiG5"; // public key, safe to ship
+const SESSION_KEY = "ashish-cloud-session-v1";
 
-export const supabase = createClient(URL, KEY, {
-  auth: { storage: AsyncStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
-});
+async function nonce() {
+  return Crypto.randomUUID();
+}
+
+async function readSavedSession() {
+  const raw = await SecureStore.getItemAsync(SESSION_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    await SecureStore.deleteItemAsync(SESSION_KEY);
+    return null;
+  }
+}
+
+async function storeSession(session) {
+  await SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(session));
+}
+
+async function authRequest(body, accessToken) {
+  const headers = {
+    "Content-Type": "application/json",
+    "X-Request-Nonce": await nonce(),
+  };
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  const response = await fetch(`${API_BASE}/api/mobile/auth`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(payload?.error || "Authentication failed.");
+  return payload;
+}
+
+export async function signIn(email, password) {
+  const result = await authRequest({ action: "login", email: email.trim(), password });
+  await storeSession(result.session);
+  return result.session;
+}
+
+export async function restoreSession() {
+  const previous = await readSavedSession();
+  if (!previous?.refresh_token) return null;
+  if (Number(previous.expires_at) > Math.floor(Date.now() / 1000) + 90) return previous;
+  try {
+    const result = await authRequest({ action: "refresh", refreshToken: previous.refresh_token });
+    await storeSession(result.session);
+    return result.session;
+  } catch {
+    await SecureStore.deleteItemAsync(SESSION_KEY);
+    return null;
+  }
+}
+
+export async function signOut() {
+  const session = await readSavedSession();
+  try {
+    if (session?.refresh_token) {
+      await authRequest(
+        { action: "logout", refreshToken: session.refresh_token },
+        session.access_token,
+      );
+    }
+  } finally {
+    await SecureStore.deleteItemAsync(SESSION_KEY);
+  }
+}
 
 async function token() {
-  const { data } = await supabase.auth.getSession();
-  const t = data.session?.access_token;
-  if (!t) throw new Error("Please sign in again.");
-  return t;
+  const session = await restoreSession();
+  if (!session?.access_token) throw new Error("Please sign in again.");
+  return session.access_token;
+}
+
+async function dataRequest(body) {
+  const accessToken = await token();
+  const response = await fetch(`${API_BASE}/api/mobile/data`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+      "X-Request-Nonce": await nonce(),
+    },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(result?.error || "Request failed.");
+  return result;
 }
 
 export async function listFiles(folder) {
-  let q = supabase
-    .from("files")
-    .select("id,name,size_bytes,mime,folder,created_at")
-    .is("deleted_at", null)
-    .order("created_at", { ascending: false })
-    .limit(500);
-  if (folder) q = q.eq("folder", folder);
-  const { data, error } = await q;
-  if (error) throw error;
-  return data ?? [];
+  return dataRequest({ action: "files", ...(folder ? { folder } : {}) });
 }
 
 export async function listFolders() {
-  const { data } = await supabase.from("folders").select("name").order("name");
-  return (data ?? []).map((f) => f.name);
+  return dataRequest({ action: "folders" });
 }
 
 export async function getProfile() {
-  const { data: u } = await supabase.auth.getUser();
-  if (!u.user) return null;
-  const { data } = await supabase
-    .from("profiles")
-    .select("display_name,email,storage_quota_bytes,storage_used_bytes")
-    .eq("id", u.user.id)
-    .maybeSingle();
-  return data;
+  return dataRequest({ action: "profile" });
 }
 
 export async function fileUrl(id, download = false) {
   const res = await fetch(`${API_BASE}/api/mobile/file-url`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${await token()}`, "Content-Type": "application/json" },
+    headers: {
+      Authorization: `Bearer ${await token()}`,
+      "Content-Type": "application/json",
+      "X-Request-Nonce": await nonce(),
+    },
     body: JSON.stringify({ id, download }),
   });
   if (!res.ok) throw new Error(await res.text());
@@ -62,7 +128,7 @@ export async function uploadUri({ uri, name, mime, folder = "/" }) {
   form.append("folder", folder);
   const res = await fetch(`${API_BASE}/api/upload`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${await token()}` },
+    headers: { Authorization: `Bearer ${await token()}`, "X-Request-Nonce": await nonce() },
     body: form,
   });
   if (!res.ok) throw new Error((await res.text()) || `Upload failed (${res.status})`);

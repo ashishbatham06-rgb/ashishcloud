@@ -1,15 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import {
-  presignPutUrl,
-  deleteObject,
-  makeKey,
-  isR2Configured,
-} from "@/lib/r2.server";
-import { generateToken, sha256, hashSecret, signGatewayToken } from "@/lib/crypto.server";
-import { logAudit, rateLimit } from "@/lib/audit.server";
+import { requireGatewayAuth } from "@/lib/gateway-auth.functions";
 
 const MAX_FILE_BYTES = 1024 * 1024 * 1024; // 1 GB
 
@@ -21,6 +12,7 @@ const BLOCKED_MIME = new Set([
 const BLOCKED_EXT = /\.(exe|bat|cmd|com|msi|scr|ps1|sh|jar|app|dmg|deb|rpm)$/i;
 
 async function assertActiveProfile(userId: string) {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const { data } = await supabaseAdmin
     .from("profiles")
     .select("storage_quota_bytes, storage_used_bytes, disabled")
@@ -32,6 +24,7 @@ async function assertActiveProfile(userId: string) {
 }
 
 async function bumpBilling(field: "class_a_ops" | "class_b_ops", by = 1) {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const { data } = await supabaseAdmin.from("billing_state").select(field).eq("id", 1).single();
   const current = Number((data as Record<string, unknown> | null)?.[field] ?? 0);
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
@@ -40,7 +33,7 @@ async function bumpBilling(field: "class_a_ops" | "class_b_ops", by = 1) {
 }
 
 export const presignUpload = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { name: string; size: number; mime: string; quality?: string }) =>
     z.object({
       name: z.string().min(1).max(255),
@@ -49,27 +42,12 @@ export const presignUpload = createServerFn({ method: "POST" })
       quality: z.enum(["original", "high", "medium"]).default("original"),
     }).parse(d),
   )
-  .handler(async ({ data, context }) => {
-    // Zero-trust: direct browser→storage uploads are disabled. Use /api/upload gateway.
-    if (process.env["ALLOW_DIRECT_UPLOAD"] !== "1") throw new Error("Direct uploads are disabled. Use the secure gateway.");
-    if (!isR2Configured()) throw new Error("Storage is not configured yet. Admin needs to add Cloudflare R2 secrets.");
-    if (BLOCKED_MIME.has(data.mime) || BLOCKED_EXT.test(data.name)) {
-      throw new Error("This file type is not allowed for security reasons.");
-    }
-    if (!rateLimit(`presign:${context.userId}`, 120, 60_000)) throw new Error("Too many uploads. Try again in a minute.");
-    const userId = context.userId;
-    const prof = await assertActiveProfile(userId);
-    if (prof.storage_used_bytes + data.size > prof.storage_quota_bytes) {
-      throw new Error(`Quota exceeded. ${Math.round((prof.storage_quota_bytes - prof.storage_used_bytes) / 1024 / 1024)} MB free.`);
-    }
-    const key = makeKey(userId, data.name);
-    const url = await presignPutUrl(key, data.mime);
-    await bumpBilling("class_a_ops", 1);
-    return { uploadUrl: url, key };
+  .handler(async () => {
+    throw new Error("Direct-to-storage uploads are disabled. Upload through the Ashish Cloud gateway.");
   });
 
 export const confirmUpload = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { key: string; name: string; size: number; mime: string; quality?: string; folder?: string }) =>
     z.object({
       key: z.string().min(1),
@@ -80,40 +58,14 @@ export const confirmUpload = createServerFn({ method: "POST" })
       folder: z.string().default("/"),
     }).parse(d),
   )
-  .handler(async ({ data, context }) => {
-    const userId = context.userId;
-    const prof = await assertActiveProfile(userId);
-    if (!data.key.startsWith(`users/${userId}/`)) throw new Error("Invalid key.");
-    if (prof.storage_used_bytes + data.size > prof.storage_quota_bytes) {
-      // Roll back the object — quota raced
-      await deleteObject(data.key).catch(() => null);
-      throw new Error("Quota exceeded.");
-    }
-    const { data: file, error } = await supabaseAdmin
-      .from("files")
-      .insert({
-        owner_id: userId,
-        r2_key: data.key,
-        name: data.name,
-        size_bytes: data.size,
-        mime: data.mime,
-        quality: data.quality,
-        folder: data.folder,
-      })
-      .select("*")
-      .single();
-    if (error) throw new Error(error.message);
-    await supabaseAdmin
-      .from("profiles")
-      .update({ storage_used_bytes: prof.storage_used_bytes + data.size })
-      .eq("id", userId);
-    await logAudit({ actorId: userId, action: "file.upload", target: file.id, meta: { size: data.size, name: data.name } });
-    return file;
+  .handler(async () => {
+    throw new Error("Direct upload confirmation is disabled. Upload through the Ashish Cloud gateway.");
   });
 
 export const listFiles = createServerFn({ method: "GET" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .handler(async ({ context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data, error } = await supabaseAdmin
       .from("files")
       .select("*")
@@ -125,8 +77,9 @@ export const listFiles = createServerFn({ method: "GET" })
   });
 
 export const listFolders = createServerFn({ method: "GET" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .handler(async ({ context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data, error } = await supabaseAdmin
       .from("folders")
       .select("id, name, created_at")
@@ -137,13 +90,15 @@ export const listFolders = createServerFn({ method: "GET" })
   });
 
 export const createFolder = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { name: string }) =>
     z.object({
       name: z.string().trim().min(1).max(60).regex(/^[a-zA-Z0-9 _\-]+$/, "Only letters, numbers, space, _ and - allowed"),
     }).parse(d),
   )
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { logAudit } = await import("@/lib/audit.server");
     const { data: row, error } = await supabaseAdmin
       .from("folders")
       .insert({ owner_id: context.userId, name: data.name })
@@ -158,7 +113,7 @@ export const createFolder = createServerFn({ method: "POST" })
   });
 
 export const deleteFolder = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { name: string; moveTo?: string }) =>
     z.object({
       name: z.string().min(1).max(60),
@@ -166,6 +121,8 @@ export const deleteFolder = createServerFn({ method: "POST" })
     }).parse(d),
   )
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { logAudit } = await import("@/lib/audit.server");
     const target = data.moveTo ?? "/";
     await supabaseAdmin
       .from("files")
@@ -182,7 +139,7 @@ export const deleteFolder = createServerFn({ method: "POST" })
   });
 
 export const moveFiles = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { fileIds: string[]; folder: string }) =>
     z.object({
       fileIds: z.array(z.string().uuid()).min(1).max(500),
@@ -190,6 +147,8 @@ export const moveFiles = createServerFn({ method: "POST" })
     }).parse(d),
   )
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { logAudit } = await import("@/lib/audit.server");
     if (data.folder !== "/") {
       const { data: f } = await supabaseAdmin
         .from("folders")
@@ -210,9 +169,11 @@ export const moveFiles = createServerFn({ method: "POST" })
   });
 
 export const presignView = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { fileId: string }) => z.object({ fileId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { signGatewayToken } = await import("@/lib/crypto.server");
     const { data: file } = await supabaseAdmin.from("files").select("*").eq("id", data.fileId).single();
     if (!file) throw new Error("File not found.");
     const { data: roles } = await supabaseAdmin.from("user_roles").select("role").eq("user_id", context.userId);
@@ -225,9 +186,12 @@ export const presignView = createServerFn({ method: "POST" })
   });
 
 export const presignDownload = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { fileId: string }) => z.object({ fileId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { signGatewayToken } = await import("@/lib/crypto.server");
+    const { logAudit } = await import("@/lib/audit.server");
     const { data: file } = await supabaseAdmin.from("files").select("*").eq("id", data.fileId).single();
     if (!file) throw new Error("File not found.");
     const { data: roles } = await supabaseAdmin.from("user_roles").select("role").eq("user_id", context.userId);
@@ -240,9 +204,12 @@ export const presignDownload = createServerFn({ method: "POST" })
   });
 
 export const softDeleteFile = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { fileId: string }) => z.object({ fileId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { deleteObject } = await import("@/lib/r2.server");
+    const { logAudit } = await import("@/lib/audit.server");
     const { data: file } = await supabaseAdmin.from("files").select("*").eq("id", data.fileId).single();
     if (!file) throw new Error("File not found.");
     const { data: roles } = await supabaseAdmin.from("user_roles").select("role").eq("user_id", context.userId);
@@ -263,7 +230,7 @@ export const softDeleteFile = createServerFn({ method: "POST" })
   });
 
 export const createShareLink = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { fileId: string; password?: string; expiresInHours?: number; maxDownloads?: number }) =>
     z.object({
       fileId: z.string().uuid(),
@@ -273,7 +240,10 @@ export const createShareLink = createServerFn({ method: "POST" })
     }).parse(d),
   )
   .handler(async ({ data, context }) => {
-    if (!rateLimit(`share:${context.userId}`, 20, 60_000)) throw new Error("Too many share links. Try again in a minute.");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { generateToken, sha256, hashSecret } = await import("@/lib/crypto.server");
+    const { logAudit, durableRateLimit } = await import("@/lib/audit.server");
+    if (!await durableRateLimit(`share:${context.userId}`, 20, 60)) throw new Error("Too many share links. Try again in a minute.");
     const { data: file } = await supabaseAdmin.from("files").select("id, owner_id").eq("id", data.fileId).single();
     if (!file || file.owner_id !== context.userId) throw new Error("Not allowed.");
     const token = generateToken(24);
@@ -294,9 +264,10 @@ export const createShareLink = createServerFn({ method: "POST" })
   });
 
 export const listShareLinks = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { fileId: string }) => z.object({ fileId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: rows } = await supabaseAdmin
       .from("share_links")
       .select("id, expires_at, max_downloads, downloads, revoked, created_at, password_hash")
@@ -307,9 +278,10 @@ export const listShareLinks = createServerFn({ method: "POST" })
   });
 
 export const revokeShareLink = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { linkId: string }) => z.object({ linkId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     await supabaseAdmin.from("share_links").update({ revoked: true }).eq("id", data.linkId).eq("created_by", context.userId);
     return { ok: true };
   });

@@ -10,7 +10,7 @@ import { SiteFooter } from "@/components/site-footer";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { freeSignup } from "@/lib/api/signup.functions";
 import { getMsg91Config } from "@/lib/api/msg91.functions";
-import { supabase } from "@/integrations/supabase/client";
+import { postWebAuth } from "@/lib/auth-client";
 import { toast } from "sonner";
 import { Loader2, Mail, Phone, ShieldCheck, KeyRound, ArrowLeft, CheckCircle2, Sparkles } from "lucide-react";
 
@@ -166,8 +166,7 @@ function Signup() {
         },
       });
 
-      const { error: signErr } = await supabase.auth.signInWithPassword({ email, password: pw });
-      if (signErr) throw signErr;
+      await postWebAuth({ action: "login", email, password: pw });
 
       setStage("done");
       toast.success("Welcome to Ashish Cloud!");

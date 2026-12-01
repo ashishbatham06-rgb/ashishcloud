@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
-import { supabase } from "@/integrations/supabase/client";
+import { postWebAuth } from "@/lib/auth-client";
 import { checkDeviceTrust, trustDeviceWithOtp } from "@/lib/api/device.functions";
 import { getMsg91Config } from "@/lib/api/msg91.functions";
 import { toast } from "sonner";
@@ -180,8 +180,7 @@ function Login() {
     e.preventDefault();
     setBusy(true);
     try {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) throw error;
+      await postWebAuth({ action: "login", email, password });
       if (remember) localStorage.setItem("rem-email", email);
       else localStorage.removeItem("rem-email");
 
@@ -198,7 +197,12 @@ function Login() {
         goNext(status.isAdmin);
         return;
       }
-      phoneRef.current = status.phone!;
+      const phone = status.phone;
+      if (!phone) {
+        goNext(status.isAdmin);
+        return;
+      }
+      phoneRef.current = phone;
       setMaskedPhone(status.maskedPhone);
       setStage("otp");
       // wait until widget is ready then auto-send
@@ -206,11 +210,11 @@ function Login() {
       while (!window.sendOtp && Date.now() - t0 < 8000) {
         await new Promise((r) => setTimeout(r, 150));
       }
-      await sendOtpToPhone(status.phone!);
+      await sendOtpToPhone(phone);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Sign-in failed.";
       toast.error(msg);
-      await supabase.auth.signOut().catch(() => null);
+      await postWebAuth({ action: "logout" }).catch(() => null);
     } finally {
       setBusy(false);
     }
@@ -278,7 +282,7 @@ function Login() {
     setStage("creds");
     setCode("");
     reqIdRef.current = "";
-    await supabase.auth.signOut().catch(() => null);
+    await postWebAuth({ action: "logout" }).catch(() => null);
   };
 
   return (

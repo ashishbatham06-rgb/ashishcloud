@@ -1,13 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { generateToken, sha256 } from "@/lib/crypto.server";
-import { sendEmail, inviteEmailHtml } from "@/lib/email.server";
-import { logAudit } from "@/lib/audit.server";
-import { deleteObject } from "@/lib/r2.server";
+import { requireGatewayAuth } from "@/lib/gateway-auth.functions";
 
 async function assertAdmin(userId: string) {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const { data } = await supabaseAdmin
     .from("user_roles")
     .select("role")
@@ -18,8 +14,9 @@ async function assertAdmin(userId: string) {
 }
 
 export const adminListUsers = createServerFn({ method: "GET" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .handler(async ({ context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     await assertAdmin(context.userId);
     const { data: profiles } = await supabaseAdmin
       .from("profiles")
@@ -36,11 +33,13 @@ export const adminListUsers = createServerFn({ method: "GET" })
   });
 
 export const adminSetQuota = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { userId: string; quotaBytes: number }) =>
     z.object({ userId: z.string().uuid(), quotaBytes: z.number().int().min(0).max(1024 ** 4) }).parse(d),
   )
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { logAudit } = await import("@/lib/audit.server");
     await assertAdmin(context.userId);
     await supabaseAdmin.from("profiles").update({ storage_quota_bytes: data.quotaBytes }).eq("id", data.userId);
     await logAudit({ actorId: context.userId, action: "admin.set_quota", target: data.userId, meta: { quotaBytes: data.quotaBytes } });
@@ -48,11 +47,13 @@ export const adminSetQuota = createServerFn({ method: "POST" })
   });
 
 export const adminToggleDisable = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { userId: string; disabled: boolean }) =>
     z.object({ userId: z.string().uuid(), disabled: z.boolean() }).parse(d),
   )
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { logAudit } = await import("@/lib/audit.server");
     await assertAdmin(context.userId);
     await supabaseAdmin.from("profiles").update({ disabled: data.disabled }).eq("id", data.userId);
     if (data.disabled) {
@@ -63,9 +64,12 @@ export const adminToggleDisable = createServerFn({ method: "POST" })
   });
 
 export const adminDeleteUser = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { userId: string }) => z.object({ userId: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { deleteObject } = await import("@/lib/r2.server");
+    const { logAudit } = await import("@/lib/audit.server");
     await assertAdmin(context.userId);
     if (data.userId === context.userId) throw new Error("Cannot delete yourself.");
     // Remove R2 objects
@@ -79,7 +83,7 @@ export const adminDeleteUser = createServerFn({ method: "POST" })
   });
 
 export const adminCreateInvite = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { email: string; role: "admin" | "user"; quotaBytes: number; expiresInHours: number }) =>
     z.object({
       email: z.string().email().max(255),
@@ -89,6 +93,10 @@ export const adminCreateInvite = createServerFn({ method: "POST" })
     }).parse(d),
   )
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { generateToken, sha256 } = await import("@/lib/crypto.server");
+    const { sendEmail, inviteEmailHtml } = await import("@/lib/email.server");
+    const { logAudit } = await import("@/lib/audit.server");
     await assertAdmin(context.userId);
     const token = generateToken(24);
     const token_hash = sha256(token);
@@ -110,8 +118,9 @@ export const adminCreateInvite = createServerFn({ method: "POST" })
   });
 
 export const adminListInvites = createServerFn({ method: "GET" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .handler(async ({ context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     await assertAdmin(context.userId);
     const { data } = await supabaseAdmin
       .from("invites")
@@ -121,9 +130,10 @@ export const adminListInvites = createServerFn({ method: "GET" })
   });
 
 export const adminRevokeInvite = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { id: string }) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     await assertAdmin(context.userId);
     await supabaseAdmin.from("invites").delete().eq("id", data.id);
     return { ok: true };
@@ -133,8 +143,9 @@ export const adminRevokeInvite = createServerFn({ method: "POST" })
 // 10 GB storage, 1M Class A ops, 10M Class B ops per month.
 // Overage: $0.015/GB-mo, $4.50/M Class A, $0.36/M Class B.
 export const adminGetBilling = createServerFn({ method: "GET" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .handler(async ({ context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     await assertAdmin(context.userId);
     const { data: state } = await supabaseAdmin.from("billing_state").select("*").eq("id", 1).single();
     const { data: profSum } = await supabaseAdmin.from("profiles").select("storage_used_bytes");
@@ -167,8 +178,10 @@ export const adminGetBilling = createServerFn({ method: "GET" })
   });
 
 export const adminResetBillingPeriod = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .handler(async ({ context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { logAudit } = await import("@/lib/audit.server");
     await assertAdmin(context.userId);
     await supabaseAdmin
       .from("billing_state")
@@ -179,8 +192,9 @@ export const adminResetBillingPeriod = createServerFn({ method: "POST" })
   });
 
 export const adminListAudit = createServerFn({ method: "GET" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .handler(async ({ context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     await assertAdmin(context.userId);
     const { data } = await supabaseAdmin
       .from("audit_log")

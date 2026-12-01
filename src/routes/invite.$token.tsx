@@ -10,7 +10,7 @@ import { SiteFooter } from "@/components/site-footer";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { resolveInvite, acceptInvite } from "@/lib/api/invite.functions";
 import { getMsg91Config } from "@/lib/api/msg91.functions";
-import { supabase } from "@/integrations/supabase/client";
+import { postWebAuth } from "@/lib/auth-client";
 import { toast } from "sonner";
 import { Loader2, Mail, Phone, ShieldCheck, KeyRound, ArrowLeft, CheckCircle2 } from "lucide-react";
 
@@ -219,11 +219,7 @@ function Invite() {
         },
       });
 
-      const { error: signErr } = await supabase.auth.signInWithPassword({
-        email: info.email,
-        password: pw,
-      });
-      if (signErr) throw signErr;
+      await postWebAuth({ action: "login", email: info.email, password: pw });
 
       setStage("done");
       toast.success("Account ready.");

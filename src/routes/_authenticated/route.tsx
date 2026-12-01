@@ -1,5 +1,7 @@
 import { createFileRoute, Outlet, redirect, Link } from "@tanstack/react-router";
-import { supabase } from "@/integrations/supabase/client";
+import { getMe } from "@/lib/api/auth.functions";
+import { postWebAuth } from "@/lib/auth-client";
+import { useQueryClient } from "@tanstack/react-query";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Cloud, FolderOpen, Shield, LogOut } from "lucide-react";
@@ -9,9 +11,9 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
   beforeLoad: async () => {
-    const { data, error } = await supabase.auth.getUser();
-    if (error || !data.user) throw redirect({ to: "/login" });
-    return { user: data.user };
+    const data = await getMe().catch(() => null);
+    if (!data) throw redirect({ to: "/login" });
+    return { user: { id: data.userId, email: data.profile?.email ?? "" } };
   },
   component: AuthLayout,
 });
@@ -29,10 +31,13 @@ function tabClass(active: boolean) {
 }
 
 function AuthLayout() {
+  const queryClient = useQueryClient();
   const logout = async () => {
     haptic("medium");
-    await supabase.auth.signOut();
-    window.location.href = "/login";
+    await queryClient.cancelQueries();
+    queryClient.clear();
+    await postWebAuth({ action: "logout" }).catch(() => null);
+    window.location.replace("/login");
   };
 
   return (

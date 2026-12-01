@@ -1,9 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { sha256 } from "@/lib/crypto.server";
-import { verifyMsg91AccessToken, normalisePhone } from "@/lib/msg91.server";
+import { requireGatewayAuth } from "@/lib/gateway-auth.functions";
 
 function maskPhone(p?: string | null): string {
   if (!p) return "";
@@ -15,11 +12,13 @@ function maskPhone(p?: string | null): string {
 // Check whether this device is already trusted for the signed-in user.
 // Also returns user's phone (masked for UI, full for OTP send) + admin flag.
 export const checkDeviceTrust = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { deviceId: string }) =>
     z.object({ deviceId: z.string().min(8).max(128) }).parse(d),
   )
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { sha256 } = await import("@/lib/crypto.server");
     const userId = context.userId;
     const deviceHash = sha256(data.deviceId);
 
@@ -59,7 +58,7 @@ export const checkDeviceTrust = createServerFn({ method: "POST" })
 
 // After widget OTP succeeds, exchange the MSG91 access-token for a device-trust record.
 export const trustDeviceWithOtp = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
+  .middleware([requireGatewayAuth])
   .inputValidator((d: { deviceId: string; msg91Token: string; userAgent?: string }) =>
     z.object({
       deviceId: z.string().min(8).max(128),
@@ -68,6 +67,9 @@ export const trustDeviceWithOtp = createServerFn({ method: "POST" })
     }).parse(d),
   )
   .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { sha256 } = await import("@/lib/crypto.server");
+    const { verifyMsg91AccessToken, normalisePhone } = await import("@/lib/msg91.server");
     const userId = context.userId;
 
     const { data: prof } = await supabaseAdmin

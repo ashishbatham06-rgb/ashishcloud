@@ -1,13 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { sha256 } from "@/lib/crypto.server";
-import { verifyMsg91AccessToken, normalisePhone } from "@/lib/msg91.server";
 
 // Public: resolve invite token to show prefilled signup form.
 export const resolveInvite = createServerFn({ method: "POST" })
   .inputValidator((d: { token: string }) => z.object({ token: z.string().min(8).max(256) }).parse(d))
   .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { sha256 } = await import("@/lib/crypto.server");
     const token_hash = sha256(data.token);
     const { data: row } = await supabaseAdmin
       .from("invites")
@@ -38,6 +37,9 @@ export const acceptInvite = createServerFn({ method: "POST" })
     }).parse(d),
   )
   .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { sha256 } = await import("@/lib/crypto.server");
+    const { verifyMsg91AccessToken, normalisePhone } = await import("@/lib/msg91.server");
     const token_hash = sha256(data.token);
     const { data: row } = await supabaseAdmin
       .from("invites")

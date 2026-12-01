@@ -167,25 +167,6 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  const router = useRouter();
-
-  useEffect(() => {
-    let mounted = true;
-    let sub: { unsubscribe: () => void } | undefined;
-    (async () => {
-      const { supabase } = await import("@/integrations/supabase/client");
-      const { data } = supabase.auth.onAuthStateChange(() => {
-        if (!mounted) return;
-        router.invalidate();
-        queryClient.invalidateQueries();
-      });
-      sub = data.subscription;
-    })();
-    return () => {
-      mounted = false;
-      sub?.unsubscribe();
-    };
-  }, [router, queryClient]);
 
   useEffect(() => {
     void registerPwa();

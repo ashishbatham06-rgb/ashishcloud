@@ -18,7 +18,6 @@ import { getMe } from "@/lib/api/auth.functions";
 import {
   listFiles, presignDownload, softDeleteFile, createShareLink,
   listFolders, createFolder, deleteFolder, moveFiles, presignView,
-  presignUpload, confirmUpload,
 } from "@/lib/api/storage.functions";
 import { toast } from "sonner";
 import {
@@ -67,8 +66,6 @@ function Dashboard() {
   const deleteFolderFn = useServerFn(deleteFolder);
   const moveFn = useServerFn(moveFiles);
   const viewFn = useServerFn(presignView);
-  const presignFn = useServerFn(presignUpload);
-  const confirmFn = useServerFn(confirmUpload);
 
   const meQ = useQuery({ queryKey: ["me"], queryFn: () => me() });
   const filesQ = useQuery({ queryKey: ["files"], queryFn: () => listFn() });
@@ -117,10 +114,6 @@ function Dashboard() {
     setProgress({ done: 0, total: files.length });
     let okCount = 0;
 
-    const { supabase } = await import("@/integrations/supabase/client");
-    const { data: sess } = await supabase.auth.getSession();
-    const token = sess.session?.access_token ?? "";
-
     const uploadOne = async (file: File) => {
       try {
         const fd = new FormData();
@@ -129,7 +122,8 @@ function Dashboard() {
         fd.append("folder", activeFolder);
         const res = await fetch("/api/upload", {
           method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
+          credentials: "same-origin",
+          headers: { "X-Request-Nonce": crypto.randomUUID() },
           body: fd,
         });
         if (!res.ok) {
@@ -164,7 +158,7 @@ function Dashboard() {
     }
     qc.invalidateQueries({ queryKey: ["files"] });
     qc.invalidateQueries({ queryKey: ["me"] });
-  }, [quality, qc, activeFolder, presignFn, confirmFn]);
+  }, [quality, qc, activeFolder]);
 
 
   const onDrop = (e: React.DragEvent) => {

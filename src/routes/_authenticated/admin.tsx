@@ -1,4 +1,4 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
@@ -26,16 +26,10 @@ import {
   adminResetBillingPeriod, adminListAudit,
 } from "@/lib/api/admin.functions";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
 import { Copy, RotateCcw, Trash2, Mail, Loader2 } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/admin")({
   head: () => ({ meta: [{ title: "Admin — Ashish Cloud" }] }),
-  beforeLoad: async () => {
-    // Re-check admin role client-side. Server fns also enforce it.
-    const { data } = await supabase.auth.getUser();
-    if (!data.user) throw redirect({ to: "/login" });
-  },
   component: Admin,
 });
 
