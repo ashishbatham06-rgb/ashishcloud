@@ -7,7 +7,7 @@ const WEB_SESSION_SECONDS = 8 * 60 * 60;
 const encoder = new TextEncoder();
 
 type AuthUser = { id: string; email?: string | null };
-type AuthTokens = {
+export type AuthTokens = {
   access_token: string;
   refresh_token: string;
   expires_at: number;
@@ -196,11 +196,7 @@ export async function revokeAccessToken(accessToken: string): Promise<void> {
 }
 
 async function verifiedIdentity(accessToken: string): Promise<{ userId: string; email: string | null } | null> {
-  const { baseUrl, publishableKey } = authConfig();
-  const supabase = createClient<Database>(baseUrl, publishableKey, {
-    auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
-    global: { headers: { Authorization: `Bearer ${accessToken}` } },
-  });
+  const supabase = await createUserSupabase(accessToken);
   const { data, error } = await supabase.auth.getUser(accessToken);
   if (error || !data.user) return null;
   const { data: profile, error: profileError } = await supabase
@@ -210,6 +206,14 @@ async function verifiedIdentity(accessToken: string): Promise<{ userId: string; 
     .maybeSingle();
   if (profileError || profile?.disabled) return null;
   return { userId: data.user.id, email: data.user.email ?? null };
+}
+
+export async function createUserSupabase(accessToken: string) {
+  const { baseUrl, publishableKey } = authConfig();
+  return createClient<Database>(baseUrl, publishableKey, {
+    auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${accessToken}` } },
+  });
 }
 
 export async function resolveGatewayIdentity(request: Request, allowBearer = false): Promise<GatewayIdentity | null> {
@@ -268,8 +272,12 @@ export async function consumeGatewayLimit(key: string, max: number, windowSecond
 
 export async function consumeRequestNonce(request: Request, scope: string): Promise<boolean> {
   const nonce = request.headers.get("x-request-nonce") ?? "";
-  if (!/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return false;
+  if (!isValidRequestNonce(nonce)) return false;
   return consumeGatewayLimit(`nonce:${scope}:${nonce}`, 1, 86_400);
+}
+
+export function isValidRequestNonce(nonce: string): boolean {
+  return /^[A-Za-z0-9_-]{16,128}$/.test(nonce);
 }
 
 export function isSameOriginRequest(request: Request): boolean {
