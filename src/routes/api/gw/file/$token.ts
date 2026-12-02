@@ -9,10 +9,10 @@ export const Route = createFileRoute("/api/gw/file/$token")({
       GET: async ({ request, params }) => {
         const { verifyGatewayToken } = await import("@/lib/crypto.server");
         const { getObjectStream, isR2Configured } = await import("@/lib/r2.server");
-        const { rateLimit } = await import("@/lib/audit.server");
+        const { durableRateLimit } = await import("@/lib/audit.server");
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const ip = request.headers.get("cf-connecting-ip") || "anon";
-        if (!rateLimit(`gw:${ip}`, 600, 60_000)) return new Response("Too many requests", { status: 429 });
+        if (!await durableRateLimit(`gw:${ip}`, 600, 60)) return new Response("Too many requests", { status: 429 });
         if (!isR2Configured()) return new Response("Unavailable", { status: 503 });
         const claims = verifyGatewayToken(params.token);
         if (!claims) return new Response("Forbidden", { status: 403 });

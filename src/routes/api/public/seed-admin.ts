@@ -1,5 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { timingSafeEqual } from "crypto";
 
 // One-shot admin bootstrap. POST with header x-seed-secret: <ADMIN_SEED_SECRET>.
@@ -18,6 +17,7 @@ export const Route = createFileRoute("/api/public/seed-admin")({
         }
 
         try {
+          const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
           const { count } = await supabaseAdmin
             .from("user_roles")
             .select("*", { count: "exact", head: true })

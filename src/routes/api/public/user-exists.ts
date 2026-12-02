@@ -3,8 +3,6 @@
 // Optional header: x-validation-secret: <MSG91_VALIDATION_SECRET>
 // Response (always 200): { user_found: boolean, identifier: string }
 import { createFileRoute } from "@tanstack/react-router";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { rateLimit } from "@/lib/audit.server";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -20,6 +18,7 @@ function reply(found: boolean, identifier: string, status = 200) {
 }
 
 async function userExists(identifier: string): Promise<boolean> {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const isEmail = identifier.includes("@");
   // Use admin listUsers with filter. Supabase JS supports `email` filter via query.
   if (isEmail) {
@@ -67,7 +66,8 @@ export const Route = createFileRoute("/api/public/user-exists")({
         }
 
         // Rate limit per identifier (mitigate enumeration)
-        if (!rateLimit(`user-exists:${identifier}`, 10, 60_000)) {
+        const { consumeGatewayLimit } = await import("@/lib/auth-session.server");
+        if (!await consumeGatewayLimit(`user-exists:${identifier}`, 10, 60)) {
           return reply(false, identifier, 429);
         }
 

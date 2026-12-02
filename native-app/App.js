@@ -8,7 +8,7 @@ import {
   ActivityIndicator, Alert, Dimensions, FlatList, Image, KeyboardAvoidingView, Linking, Modal, Platform,
   Pressable, RefreshControl, SafeAreaView, ScrollView, StyleSheet, Switch, Text, TextInput, View, useColorScheme,
 } from "react-native";
-import { fileUrl, fmtBytes, getProfile, listFiles, listFolders, supabase, uploadUri } from "./src/api";
+import { fileUrl, fmtBytes, getProfile, listFiles, listFolders, restoreSession, signIn, signOut, uploadUri } from "./src/api";
 import { getBackupState, runBackup, setBackupEnabled, setVideos } from "./src/backup";
 
 const light = { bg: "#F5F6FB", card: "#FFFFFF", text: "#141625", sub: "#6B7085", line: "#E7E9F2", accent: "#5B4BF5", accent2: "#00B3C7" };
@@ -19,28 +19,34 @@ export default function App() {
   const c = useColorScheme() === "dark" ? dark : light;
   const [session, setSession] = useState(undefined);
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
-    return () => data.subscription.unsubscribe();
+    let active = true;
+    restoreSession().then((value) => { if (active) setSession(value); }).catch(() => { if (active) setSession(null); });
+    return () => { active = false; };
   }, []);
   if (session === undefined) return <View style={[s.center, { backgroundColor: c.bg }]}><ActivityIndicator color={c.accent} /></View>;
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <StatusBar style={c === dark ? "light" : "dark"} />
-      {session ? <Main c={c} /> : <Login c={c} />}
+      {session ? <Main c={c} onSignOut={async () => { await signOut().catch(() => null); setSession(null); }} /> : <Login c={c} onSignedIn={setSession} />}
     </View>
   );
 }
 
-function Login({ c }) {
+function Login({ c, onSignedIn }) {
   const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
-    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password: pw });
-    setBusy(false);
-    if (error) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error); Alert.alert("Sign in failed", error.message); }
+    try {
+      const session = await signIn(email, pw);
+      onSignedIn(session);
+    } catch (error) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      Alert.alert("Sign in failed", error.message || "Please try again.");
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
@@ -88,14 +94,14 @@ const TABS = [
   { key: "account", label: "Account", icon: "person-circle" },
 ];
 
-function Main({ c }) {
+function Main({ c, onSignOut }) {
   const [tab, setTab] = useState("files");
   return (
     <SafeAreaView style={{ flex: 1 }}>
       <View style={{ flex: 1 }}>
         {tab === "files" && <Files c={c} />}
         {tab === "backup" && <Backup c={c} />}
-        {tab === "account" && <Account c={c} />}
+        {tab === "account" && <Account c={c} onSignOut={onSignOut} />}
       </View>
       <View style={[s.tabbar, { backgroundColor: c.card, borderColor: c.line }]}>
         {TABS.map((t) => {
@@ -277,7 +283,7 @@ function Row({ c, icon, title, sub, children }) {
   );
 }
 
-function Account({ c }) {
+function Account({ c, onSignOut }) {
   const [p, setP] = useState(null);
   useEffect(() => { getProfile().then(setP); }, []);
   const pct = p ? Math.min(100, (p.storage_used_bytes / Math.max(1, p.storage_quota_bytes)) * 100) : 0;
@@ -298,7 +304,7 @@ function Account({ c }) {
       </View>
       <Pressable onPress={() => Linking.openURL("https://ashishcloud.lovable.app/help")}><Row c={c} icon="help-circle-outline" title="Help center" /></Pressable>
       <Pressable onPress={() => Linking.openURL("mailto:ashish01raikwar@gmail.com")}><Row c={c} icon="mail-outline" title="Contact support" /></Pressable>
-      <Pressable onPress={() => { tap(); setBackupEnabled(false).catch(() => {}); supabase.auth.signOut(); }}>
+      <Pressable onPress={() => { tap(); setBackupEnabled(false).catch(() => {}); onSignOut(); }}>
         <Row c={c} icon="log-out-outline" title="Sign out" />
       </Pressable>
     </ScrollView>

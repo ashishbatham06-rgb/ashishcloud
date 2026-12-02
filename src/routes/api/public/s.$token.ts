@@ -1,8 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { sha256, compareSecret } from "@/lib/crypto.server";
-import { signGatewayToken } from "@/lib/crypto.server";
-import { logAudit, rateLimit } from "@/lib/audit.server";
 
 // Public share endpoint.
 // - POST { password?, mode?: "view"|"download" } → JSON { url, mime, name }
@@ -22,9 +18,12 @@ export const Route = createFileRoute("/api/public/s/$token")({
         }),
 
       POST: async ({ request, params }) => {
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        const { compareSecret, signGatewayToken } = await import("@/lib/crypto.server");
+        const { logAudit, durableRateLimit } = await import("@/lib/audit.server");
         const ip = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for") || "";
-        if (!rateLimit(`share:${ip}`, 30, 60_000)) return jsonErr(429, "Too many requests");
-        if (!rateLimit(`share-token:${params.token}`, 20, 60_000)) return jsonErr(429, "Too many requests");
+        if (!await durableRateLimit(`share:${ip}`, 30, 60)) return jsonErr(429, "Too many requests");
+        if (!await durableRateLimit(`share-token:${params.token}`, 20, 60)) return jsonErr(429, "Too many requests");
 
         let body: { password?: string; mode?: "view" | "download" } = {};
         try {
@@ -59,8 +58,11 @@ export const Route = createFileRoute("/api/public/s/$token")({
       },
 
       GET: async ({ request, params }) => {
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        const { signGatewayToken } = await import("@/lib/crypto.server");
+        const { logAudit, durableRateLimit } = await import("@/lib/audit.server");
         const ip = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for") || "";
-        if (!rateLimit(`share:${ip}`, 30, 60_000)) return new Response("Too many requests", { status: 429 });
+        if (!await durableRateLimit(`share:${ip}`, 30, 60)) return new Response("Too many requests", { status: 429 });
         const link = await loadLink(params.token);
         if ("error" in link) return new Response(link.error, { status: link.status });
         if (link.password_hash) {
@@ -89,6 +91,8 @@ type Link = {
 };
 
 async function loadLink(token: string): Promise<Link | { error: string; status: number }> {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const { sha256 } = await import("@/lib/crypto.server");
   const { data: link } = await supabaseAdmin
     .from("share_links")
     .select("id, file_id, password_hash, expires_at, max_downloads, downloads, revoked")

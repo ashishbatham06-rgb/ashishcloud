@@ -11,14 +11,15 @@ export const Route = createFileRoute("/api/mobile/file-url")({
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const { isR2Configured } = await import("@/lib/r2.server");
         const { signGatewayToken } = await import("@/lib/crypto.server");
-        const { rateLimit } = await import("@/lib/audit.server");
+        const { consumeGatewayLimit, consumeRequestNonce, isSameOriginRequest, resolveGatewayIdentity } = await import("@/lib/auth-session.server");
         if (!isR2Configured()) return new Response("Storage not configured", { status: 503 });
-        const auth = request.headers.get("authorization") || "";
-        const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-        if (!token) return new Response("Unauthorized", { status: 401 });
-        const { data: u, error } = await supabaseAdmin.auth.getUser(token);
-        if (error || !u.user) return new Response("Unauthorized", { status: 401 });
-        if (!rateLimit(`mobile-url:${u.user.id}`, 240, 60_000)) return new Response("Too many requests", { status: 429 });
+        const origin = request.headers.get("origin");
+        if ((origin && !isSameOriginRequest(request)) || !await consumeRequestNonce(request, "mobile-file-url")) {
+          return new Response("Forbidden request", { status: 403 });
+        }
+        const identity = await resolveGatewayIdentity(request, true);
+        if (!identity) return new Response("Unauthorized", { status: 401 });
+        if (!await consumeGatewayLimit(`mobile-url:${identity.userId}`, 240, 60)) return new Response("Too many requests", { status: 429 });
         const parsed = Body.safeParse(await request.json().catch(() => null));
         if (!parsed.success) return new Response("Bad request", { status: 400 });
         const { data: f } = await supabaseAdmin
@@ -26,7 +27,7 @@ export const Route = createFileRoute("/api/mobile/file-url")({
           .select("r2_key, name, owner_id, deleted_at")
           .eq("id", parsed.data.id)
           .maybeSingle();
-        if (!f || f.owner_id !== u.user.id || f.deleted_at) return new Response("Not found", { status: 404 });
+        if (!f || f.owner_id !== identity.userId || f.deleted_at) return new Response("Not found", { status: 404 });
         const url = new URL(`/api/gw/file/${signGatewayToken(parsed.data.id, !!parsed.data.download, 900)}`, request.url).toString();
         return Response.json({ url });
       },
