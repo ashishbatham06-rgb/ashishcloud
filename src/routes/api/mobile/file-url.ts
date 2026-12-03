@@ -8,7 +8,6 @@ export const Route = createFileRoute("/api/mobile/file-url")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const { isR2Configured } = await import("@/lib/r2.server");
         const { signGatewayToken } = await import("@/lib/crypto.server");
         const { consumeGatewayLimit, consumeRequestNonce, isSameOriginRequest, resolveGatewayIdentity } = await import("@/lib/auth-session.server");
@@ -20,6 +19,7 @@ export const Route = createFileRoute("/api/mobile/file-url")({
         const identity = await resolveGatewayIdentity(request, true);
         if (!identity) return new Response("Unauthorized", { status: 401 });
         if (!await consumeGatewayLimit(`mobile-url:${identity.userId}`, 240, 60)) return new Response("Too many requests", { status: 429 });
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const parsed = Body.safeParse(await request.json().catch(() => null));
         if (!parsed.success) return new Response("Bad request", { status: 400 });
         const { data: f } = await supabaseAdmin
@@ -28,7 +28,7 @@ export const Route = createFileRoute("/api/mobile/file-url")({
           .eq("id", parsed.data.id)
           .maybeSingle();
         if (!f || f.owner_id !== identity.userId || f.deleted_at) return new Response("Not found", { status: 404 });
-        const url = new URL(`/api/gw/file/${signGatewayToken(parsed.data.id, !!parsed.data.download, 900)}`, request.url).toString();
+        const url = new URL(`/api/gw/file/${await signGatewayToken(parsed.data.id, !!parsed.data.download, 900)}`, request.url).toString();
         return Response.json({ url });
       },
     },

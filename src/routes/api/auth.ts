@@ -46,7 +46,6 @@ export const Route = createFileRoute("/api/auth")({
           createSessionCookie,
           gatewayErrorMessage,
           gatewayErrorStatus,
-          isSameOriginRequest,
           passwordGrant,
           resolveGatewayIdentity,
           revokeAccessToken,

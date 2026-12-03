@@ -22,19 +22,13 @@ export const checkDeviceTrust = createServerFn({ method: "POST" })
     const userId = context.userId;
     const deviceHash = sha256(data.deviceId);
 
-    const [{ data: prof }, { data: row }, { data: role }] = await Promise.all([
+    const [{ data: prof }, { data: row }] = await Promise.all([
       supabaseAdmin.from("profiles").select("phone, disabled").eq("id", userId).single(),
       supabaseAdmin
         .from("trusted_devices")
         .select("id")
         .eq("user_id", userId)
         .eq("device_hash", deviceHash)
-        .maybeSingle(),
-      supabaseAdmin
-        .from("user_roles")
-        .select("role")
-        .eq("user_id", userId)
-        .eq("role", "admin")
         .maybeSingle(),
     ]);
 
@@ -49,7 +43,7 @@ export const checkDeviceTrust = createServerFn({ method: "POST" })
 
     return {
       trusted: !!row,
-      isAdmin: !!role,
+      isAdmin: context.isAdmin,
       phone: prof?.phone ?? null,
       maskedPhone: maskPhone(prof?.phone),
       hasPhone: !!prof?.phone,

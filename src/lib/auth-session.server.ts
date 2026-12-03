@@ -270,10 +270,10 @@ export async function consumeGatewayLimit(key: string, max: number, windowSecond
   }
 }
 
-export async function consumeRequestNonce(request: Request, scope: string): Promise<boolean> {
+export async function consumeRequestNonce(request: Request, _scope: string): Promise<boolean> {
   const nonce = request.headers.get("x-request-nonce") ?? "";
   if (!isValidRequestNonce(nonce)) return false;
-  return consumeGatewayLimit(`nonce:${scope}:${nonce}`, 1, 86_400);
+  return consumeGatewayLimit(`nonce:${nonce}`, 1, 86_400);
 }
 
 export function isValidRequestNonce(nonce: string): boolean {

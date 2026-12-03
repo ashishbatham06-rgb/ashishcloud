@@ -176,11 +176,9 @@ export const presignView = createServerFn({ method: "POST" })
     const { signGatewayToken } = await import("@/lib/crypto.server");
     const { data: file } = await supabaseAdmin.from("files").select("*").eq("id", data.fileId).single();
     if (!file) throw new Error("File not found.");
-    const { data: roles } = await supabaseAdmin.from("user_roles").select("role").eq("user_id", context.userId);
-    const isAdmin = roles?.some((r) => r.role === "admin");
-    if (file.owner_id !== context.userId && !isAdmin) throw new Error("Not allowed.");
+    if (file.owner_id !== context.userId && !context.isAdmin) throw new Error("Not allowed.");
     // inline view (no attachment disposition)
-    const url = `/api/gw/file/${signGatewayToken(file.id, false)}`;
+    const url = `/api/gw/file/${await signGatewayToken(file.id, false)}`;
     await bumpBilling("class_b_ops", 1);
     return { url, mime: file.mime, name: file.name };
   });
@@ -194,10 +192,8 @@ export const presignDownload = createServerFn({ method: "POST" })
     const { logAudit } = await import("@/lib/audit.server");
     const { data: file } = await supabaseAdmin.from("files").select("*").eq("id", data.fileId).single();
     if (!file) throw new Error("File not found.");
-    const { data: roles } = await supabaseAdmin.from("user_roles").select("role").eq("user_id", context.userId);
-    const isAdmin = roles?.some((r) => r.role === "admin");
-    if (file.owner_id !== context.userId && !isAdmin) throw new Error("Not allowed.");
-    const url = `/api/gw/file/${signGatewayToken(file.id, true)}`;
+    if (file.owner_id !== context.userId && !context.isAdmin) throw new Error("Not allowed.");
+    const url = `/api/gw/file/${await signGatewayToken(file.id, true)}`;
     await bumpBilling("class_b_ops", 1);
     await logAudit({ actorId: context.userId, action: "file.download", target: file.id });
     return { url };
@@ -212,9 +208,7 @@ export const softDeleteFile = createServerFn({ method: "POST" })
     const { logAudit } = await import("@/lib/audit.server");
     const { data: file } = await supabaseAdmin.from("files").select("*").eq("id", data.fileId).single();
     if (!file) throw new Error("File not found.");
-    const { data: roles } = await supabaseAdmin.from("user_roles").select("role").eq("user_id", context.userId);
-    const isAdmin = roles?.some((r) => r.role === "admin");
-    if (file.owner_id !== context.userId && !isAdmin) throw new Error("Not allowed.");
+    if (file.owner_id !== context.userId && !context.isAdmin) throw new Error("Not allowed.");
     await supabaseAdmin.from("files").update({ deleted_at: new Date().toISOString() }).eq("id", file.id);
     // Permanently remove from R2 and update quota
     await deleteObject(file.r2_key).catch(() => null);

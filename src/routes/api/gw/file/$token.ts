@@ -1,8 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 // Secure file gateway: the ONLY path through which browsers read file bytes.
-// R2 is never contacted by the client; a short-lived HMAC capability token
-// (minted after server-side authorization) is required.
+// Storage is never contacted by the client; a short-lived AES-GCM encrypted
+// capability token (minted after server-side authorization) is required.
 export const Route = createFileRoute("/api/gw/file/$token")({
   server: {
     handlers: {
@@ -10,12 +10,12 @@ export const Route = createFileRoute("/api/gw/file/$token")({
         const { verifyGatewayToken } = await import("@/lib/crypto.server");
         const { getObjectStream, isR2Configured } = await import("@/lib/r2.server");
         const { durableRateLimit } = await import("@/lib/audit.server");
-        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const ip = request.headers.get("cf-connecting-ip") || "anon";
         if (!await durableRateLimit(`gw:${ip}`, 600, 60)) return new Response("Too many requests", { status: 429 });
         if (!isR2Configured()) return new Response("Unavailable", { status: 503 });
-        const claims = verifyGatewayToken(params.token);
+        const claims = await verifyGatewayToken(params.token);
         if (!claims) return new Response("Forbidden", { status: 403 });
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         const { data: file } = await supabaseAdmin.from("files").select("r2_key, name, mime, deleted_at").eq("id", claims.f).maybeSingle();
         if (!file || file.deleted_at) return new Response("Not found", { status: 404 });
         const range = request.headers.get("range");

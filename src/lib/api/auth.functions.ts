@@ -7,34 +7,27 @@ import { requireGatewayAuth } from "@/lib/gateway-auth.functions";
 export const startAdminOtp = createServerFn({ method: "POST" })
   .middleware([requireGatewayAuth])
   .handler(async ({ context }) => {
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { logAudit, durableRateLimit } = await import("@/lib/audit.server");
     const userId = context.userId;
     if (!await durableRateLimit(`otp-start:${userId}`, 10, 60)) {
       throw new Error("Too many requests. Please wait a minute.");
     }
-    const { data: prof } = await supabaseAdmin
+    const { data: prof } = await context.supabase
       .from("profiles")
       .select("disabled")
       .eq("id", userId)
       .single();
     if (prof?.disabled) throw new Error("Account disabled.");
 
-    const { data: isAdmin } = await supabaseAdmin
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", userId)
-      .eq("role", "admin")
-      .maybeSingle();
-
-    await logAudit({ actorId: userId, action: isAdmin ? "admin.login" : "user.login" });
-    return { needsOtp: false, isAdmin: !!isAdmin };
+    await logAudit({ actorId: userId, action: context.isAdmin ? "admin.login" : "user.login" });
+    return { needsOtp: false, isAdmin: context.isAdmin };
   });
 
 export const verifyAdminOtp = createServerFn({ method: "POST" })
   .middleware([requireGatewayAuth])
   .inputValidator((d: { code: string }) => z.object({ code: z.string().regex(/^\d{6}$/) }).parse(d))
   .handler(async ({ data, context }) => {
+    if (!context.isAdmin) throw new Error("Admin only.");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { compareSecret } = await import("@/lib/crypto.server");
     const { logAudit, durableRateLimit } = await import("@/lib/audit.server");
@@ -65,16 +58,15 @@ export const verifyAdminOtp = createServerFn({ method: "POST" })
 export const getMe = createServerFn({ method: "GET" })
   .middleware([requireGatewayAuth])
   .handler(async ({ context }) => {
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const userId = context.userId;
     const [{ data: profile }, { data: roles }] = await Promise.all([
-      supabaseAdmin.from("profiles").select("email,display_name,storage_quota_bytes,storage_used_bytes").eq("id", userId).maybeSingle(),
-      supabaseAdmin.from("user_roles").select("role").eq("user_id", userId),
+      context.supabase.from("profiles").select("email,display_name,storage_quota_bytes,storage_used_bytes").eq("id", userId).maybeSingle(),
+      context.supabase.from("user_roles").select("role").eq("user_id", userId),
     ]);
     return {
       userId,
       profile,
-      isAdmin: !!roles?.some((r) => r.role === "admin"),
+      isAdmin: context.isAdmin,
       roles: roles?.map((r) => r.role) ?? [],
     };
   });

@@ -46,7 +46,7 @@ export const Route = createFileRoute("/api/public/s/$token")({
         const { data: file } = await supabaseAdmin.from("files").select("id, name, mime").eq("id", link.file_id).single();
         if (!file) return jsonErr(404, "File missing");
         const inlineOk = !!file.mime && (file.mime.startsWith("image/") || file.mime.startsWith("video/") || file.mime.startsWith("audio/") || file.mime === "application/pdf");
-        const signed = `/api/gw/file/${signGatewayToken(file.id, wantDl || !inlineOk, 900)}`;
+        const signed = `/api/gw/file/${await signGatewayToken(file.id, wantDl || !inlineOk, 900)}`;
 
         await supabaseAdmin.from("share_links").update({ downloads: link.downloads + 1 }).eq("id", link.id);
         await logAudit({ action: "share.access", target: link.file_id, meta: { ip, dl: wantDl } });
@@ -72,7 +72,7 @@ export const Route = createFileRoute("/api/public/s/$token")({
         const { data: file } = await supabaseAdmin.from("files").select("id, name, mime").eq("id", link.file_id).single();
         if (!file) return new Response("File missing", { status: 404 });
         const inlineOk = !!file.mime && (file.mime.startsWith("image/") || file.mime.startsWith("video/") || file.mime.startsWith("audio/") || file.mime === "application/pdf");
-        const signed = new URL(`/api/gw/file/${signGatewayToken(file.id, !inlineOk, 900)}`, request.url).toString();
+        const signed = new URL(`/api/gw/file/${await signGatewayToken(file.id, !inlineOk, 900)}`, request.url).toString();
         await supabaseAdmin.from("share_links").update({ downloads: link.downloads + 1 }).eq("id", link.id);
         await logAudit({ action: "share.access", target: link.file_id, meta: { ip } });
         return Response.redirect(signed, 302);
