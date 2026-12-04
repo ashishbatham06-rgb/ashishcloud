@@ -12,7 +12,7 @@ test("encrypted file capability verifies without exposing its file id", async ()
 test("tampered encrypted token rejected", async () => {
   const token = await signGatewayToken(id, false);
   const [version, iv, ciphertext = ""] = token.split(".");
-  const changed = `${ciphertext.slice(0, -1)}${ciphertext.endsWith("A") ? "B" : "A"}`;
+  const changed = `${ciphertext.startsWith("A") ? "B" : "A"}${ciphertext.slice(1)}`;
   expect(await verifyGatewayToken(`${version}.${iv}.${changed}`)).toBeNull();
 });
 test("expired encrypted token rejected", async () => {
