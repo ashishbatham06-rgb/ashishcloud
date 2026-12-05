@@ -121,9 +121,7 @@ function Login() {
   const cfgFn = useServerFn(getMsg91Config);
 
   const [stage, setStage] = useState<Stage>("creds");
-  const [email, setEmail] = useState(
-    () => (typeof localStorage !== "undefined" && localStorage.getItem("rem-email")) || "",
-  );
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(true);
   const [code, setCode] = useState("");
@@ -137,6 +135,15 @@ function Login() {
   const reqIdRef = useRef<string>("");
 
   const ready = useMsg91(cfg?.widgetId ?? "", cfg?.tokenAuth ?? "", stage === "otp");
+
+  useEffect(() => {
+    try {
+      const savedEmail = window.localStorage.getItem("rem-email");
+      if (savedEmail) setEmail(savedEmail);
+    } catch {
+      // Storage can be unavailable in private or embedded browser contexts.
+    }
+  }, []);
 
   useEffect(() => {
     cfgFn().then(setCfg).catch(() => setCfg({ widgetId: "", tokenAuth: "" }));

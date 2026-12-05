@@ -140,7 +140,12 @@ async function authRequest(path: string, body: Record<string, unknown>, accessTo
   const result = await response.json().catch(() => null) as Record<string, unknown> | null;
   if (!response.ok || !result) {
     const isCredentials = response.status === 400 || response.status === 401;
-    throw new AuthGatewayError(isCredentials ? "Email or password is incorrect." : "Authentication is temporarily unavailable.", isCredentials ? 401 : 502);
+    const providerCode = typeof result?.code === "string" ? result.code.slice(0, 64) : "unknown";
+    console.error("[gateway-auth] provider rejected auth request", { status: response.status, code: providerCode });
+    const message = path.includes("refresh_token")
+      ? "Your session expired. Please sign in again."
+      : "Email or password is incorrect.";
+    throw new AuthGatewayError(isCredentials ? message : "Authentication is temporarily unavailable.", isCredentials ? 401 : 502);
   }
   return result;
 }
